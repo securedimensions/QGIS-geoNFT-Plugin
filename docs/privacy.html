@@ -20,7 +20,9 @@ covered by the privacy notice of the portal at
 <ul>
 <li>The plugin contains no analytics, telemetry, advertising or tracking. It does not report how you use QGIS.</li>
 <li>The plugin contacts online services only when you press a button that needs them: sign in, create account,
-sign out, refresh deployments, show observations, verify against ledger, or open an observation picture.</li>
+sign out, refresh deployments, show observations, verify against ledger, or open an observation picture. The one
+exception: when you quit QGIS or unload the plugin while signed in, it contacts the identity provider once to end
+your portal session.</li>
 <li>Before the first connection the plugin asks you to accept the terms of use and to read this statement.</li>
 </ul>
 
@@ -31,8 +33,12 @@ sign out, refresh deployments, show observations, verify against ledger, or open
 <td>Access token and ID token of your portal session, their expiry time, the email address and the account
 identifier (<code>sub</code>) taken from the token, the id of the OAuth2 configuration, any service addresses you
 changed, and the version and date of the terms you accepted.</td>
-<td>Sign out removes the tokens, email and account identifier. Uninstalling the plugin does not remove QGIS
-settings: see section 8.</td></tr>
+<td>Sign out, quitting QGIS or unloading the plugin removes the tokens, email and account identifier.
+Uninstalling the plugin does not remove the other QGIS settings: see section 8.</td></tr>
+<tr><td>Memory of the running QGIS (never written to disk)</td>
+<td>The refresh token of your portal session. The plugin uses it for one purpose only: to end that session when
+you quit QGIS or unload the plugin.</td>
+<td>Sign out, quitting QGIS or unloading the plugin.</td></tr>
 <tr><td>QGIS authentication database</td>
 <td>An OAuth2 configuration named "geoNFT portal" with the public client id, the portal addresses and the local
 redirect address. It holds no password. QGIS encrypts it with your master password.</td>
@@ -46,8 +52,9 @@ troubleshooting. Request errors and verification results.</td>
 <td>Only written to disk when you save the project.</td></tr>
 </table>
 <p>QGIS stores its settings unencrypted in your user profile. Anyone with access to your user account can read
-the access token there until it expires (at most a few minutes to hours, as set by the portal). Sign out when you
-use a shared computer.</p>
+the access token there while you are signed in. The plugin removes it when you quit QGIS; if QGIS crashes, the
+token stays there until it expires (at most a few minutes to hours, as set by the portal) or until you sign out.
+Sign out when you leave a shared computer.</p>
 
 <h2>4. Data sent to online services</h2>
 <p>Every connection reveals your IP address, the time and the QGIS version (in the User-Agent header) to the
@@ -55,10 +62,13 @@ operator of the server. In addition:</p>
 <table border="1" cellpadding="4" cellspacing="0">
 <tr><th>Service</th><th>When</th><th>What is sent</th></tr>
 <tr><td>geoNFT identity provider<br><code>portal.geonft.eu</code></td>
-<td>Sign in, create account, sign out</td>
+<td>Sign in, create account, sign out; quitting QGIS or unloading the plugin while signed in</td>
 <td>The plugin opens your system browser. You enter your sign-in details in the browser, never in QGIS. The plugin
 then sends the one-time authorization code and a PKCE verifier and receives your tokens, which contain your
-email address and account identifier. Sign out sends your ID token so the browser session can end.</td></tr>
+email address and account identifier. Sign out sends your ID token so the browser session can end. When you quit
+QGIS or unload the plugin, it sends the refresh token of your session instead, without opening the browser, so
+the session ends; this also signs your browser out of the portal. QGIS waits at most five seconds for the
+answer.</td></tr>
 <tr><td>geoNFT portal<br><code>portal.geonft.eu</code></td>
 <td>Refresh deployments</td>
 <td>Your access token, to list the deployments you hold a license for.</td></tr>
@@ -93,6 +103,8 @@ service you request under the terms of use (Art. 6(1)(b) GDPR).</li>
 <li>Server logs with IP addresses keep the services secure and working (legitimate interest, Art. 6(1)(f) GDPR).
 How long the geoNFT services keep them is stated in the portal privacy notice.</li>
 <li>The base map is loaded because it is needed to show the observations on a map (Art. 6(1)(b) GDPR).</li>
+<li>Ending your portal session when you quit QGIS keeps your account from staying signed in on a computer you
+have left (legitimate interest in the security of your account, Art. 6(1)(f) GDPR).</li>
 </ul>
 
 <h2>6. Recipients and transfers</h2>
@@ -111,7 +123,7 @@ you live or work.</p>
 <h2>8. Removing the data from your computer</h2>
 <ol>
 <li>Press <b>Sign out</b> in the geoNFT panel. This removes the tokens, email and account identifier and ends the
-browser session.</li>
+browser session. Quitting QGIS or unloading the plugin does the same without opening the browser.</li>
 <li>In Settings › Options › Advanced, delete the <code>geonft</code> group to remove the remaining settings and
 the record of the accepted terms.</li>
 <li>In Settings › Options › Authentication, delete the configuration "geoNFT portal".</li>

@@ -537,6 +537,13 @@ class ReadImagesTests(unittest.TestCase):
         self.assertEqual(got, {PICTURE: {"data": PICTURE_BYTES}, 7: {"data": b"hello"}})
         self.assertEqual(calls, [PICTURE_URL])
 
+    def test_reports_progress_per_picture(self):
+        inline = {"id": 7, "type": "Observation", "result": {"contentType": "application/octet-stream", "body": "aGVsbG8="}}
+        calls = []
+        dv.read_images(cs_observations() + [inline], fetch_bytes=lambda url: PICTURE_BYTES,
+                       progress=lambda done, total, outcome: calls.append((done, total, "data" in outcome)))
+        self.assertEqual(calls, [(1, 2, True), (2, 2, True)])
+
     def test_reads_flattened_features_from_the_map_collection(self):
         feature = cs_api.feature_from_observation(cs_observations()[2])
         flat = cs_api.flatten_feature_collection({"features": [feature]})["features"][0]

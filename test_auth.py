@@ -210,5 +210,73 @@ class TokenLogTests(unittest.TestCase):
         self.assertTrue(message.endswith("\n" + token))
 
 
+class QuietSignOutTests(unittest.TestCase):
+    """Plugin unload and QGIS quit: tokens dropped, Keycloak session ended by a back-channel POST."""
+
+    def setUp(self):
+        self.settings = {}
+        self.saved = (auth._read_setting, auth._write_setting)
+        auth._read_setting = lambda key, default=None: self.settings.get(key, default)
+        auth._write_setting = lambda key, value: self.settings.__setitem__(key, value)
+        auth._take_refresh_token()
+        self.posts = []
+
+    def tearDown(self):
+        auth._read_setting, auth._write_setting = self.saved
+        auth._take_refresh_token()
+
+    def sign_in(self, body_extra=None):
+        body = {"access_token": _jwt({"sub": "user-1", "exp": 4102444800}), "id_token": "id-1", "expires_in": 300}
+        body.update(body_extra or {})
+        auth.save_session(auth.session_from_token_response(body))
+        auth._remember_refresh_token(body)
+
+    def post(self, issuer_url, refresh_token):
+        self.posts.append((issuer_url, refresh_token))
+
+    def test_ends_the_keycloak_session_and_drops_the_tokens(self):
+        self.sign_in({"refresh_token": "refresh-1"})
+        result = auth.sign_out_quietly(post=self.post)
+        self.assertEqual(self.posts, [(auth.DEFAULT_ISSUER, "refresh-1")])
+        self.assertEqual(result, "Signed out of QGIS and of the portal session.")
+        self.assertIsNone(auth.current_session())
+        self.assertEqual(self.settings["access_token"], "")
+        self.assertEqual(self.settings["id_token"], "")
+
+    def test_the_refresh_token_is_never_stored(self):
+        self.sign_in({"refresh_token": "refresh-1"})
+        self.assertNotIn("refresh-1", json.dumps(self.settings))
+
+    def test_runs_once(self):
+        self.sign_in({"refresh_token": "refresh-1"})
+        auth.sign_out_quietly(post=self.post)
+        self.assertEqual(auth.sign_out_quietly(post=self.post), "Not signed in.")
+        self.assertEqual(len(self.posts), 1)
+
+    def test_without_a_refresh_token_only_the_local_session_ends(self):
+        self.sign_in()
+        result = auth.sign_out_quietly(post=self.post)
+        self.assertEqual(self.posts, [])
+        self.assertIn("not ended on the server", result)
+        self.assertIsNone(auth.current_session())
+
+    def test_a_failed_logout_is_reported_not_raised(self):
+        self.sign_in({"refresh_token": "refresh-1"})
+
+        def fail(issuer_url, refresh_token):
+            raise auth.AuthError("Keycloak could not be reached for the logout: timed out")
+        result = auth.sign_out_quietly(post=fail)
+        self.assertIn("could not be ended on the server", result)
+        self.assertIsNone(auth.current_session())
+
+    def test_a_browser_sign_out_forgets_the_refresh_token(self):
+        self.sign_in({"refresh_token": "refresh-1"})
+        auth.clear_session()
+        self.assertIsNone(auth._take_refresh_token())
+
+    def test_logout_form_is_a_public_client_back_channel_logout(self):
+        self.assertEqual(auth.quiet_logout_form("r"), {"client_id": "qgis-cs", "refresh_token": "r"})
+
+
 if __name__ == "__main__":
     unittest.main()

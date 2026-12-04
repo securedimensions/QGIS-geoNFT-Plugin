@@ -5,7 +5,10 @@ The plugin listens on http://localhost:7070/cs-review and exchanges the
 authorization code itself. Do not call QgsAuthManager.updateNetworkRequest:
 on Windows that path access-violates because QgsO2 runs off the UI thread.
 A public client cannot refresh tokens. An expired access token means the
-user signs in again.
+user signs in again. Keycloak still issues a refresh token: the plugin keeps it
+in memory only (never in the settings) and uses it for one thing, ending the
+Keycloak session without a browser when the plugin is unloaded or QGIS quits
+(sign_out_quietly).
 """
 
 import base64
@@ -31,6 +34,8 @@ SETTINGS_GROUP = "geonft"
 LEGACY_SETTINGS_GROUP = "cs_review"  # before the geoNFT rebranding (plugin 0.6 and older)
 SESSION_KEYS = ("access_token", "id_token", "expires_at", "email", "sub")
 SKEW_SECONDS = 60
+# Unloading the plugin or quitting QGIS waits at most this long for Keycloak's logout.
+QUIET_LOGOUT_TIMEOUT_S = 5
 LOOPBACK_TIMEOUT_S = 300
 
 _logger = logging.getLogger("geonft")
@@ -170,6 +175,11 @@ def token_form(code, verifier):
         "client_id": CLIENT_ID,
         "code_verifier": verifier,
     }
+
+
+def quiet_logout_form(refresh_token):
+    """The back-channel logout of a public client (Keycloak: POST to the logout endpoint, no browser)."""
+    return {"client_id": CLIENT_ID, "refresh_token": refresh_token}
 
 
 def redirect_path_ok(path):
@@ -371,8 +381,27 @@ def save_session(session):
 
 def clear_session():
     """Drop the signed-in tokens. The OAuth2 configuration stays in QGIS."""
+    _take_refresh_token()
     for key in SESSION_KEYS:
         _write_setting(key, "")
+
+
+# The refresh token of this QGIS session: in memory only, used for the quiet logout.
+_refresh_lock = threading.Lock()
+_refresh_token = None
+
+
+def _remember_refresh_token(body):
+    global _refresh_token
+    with _refresh_lock:
+        _refresh_token = _text((body or {}).get("refresh_token")) or None
+
+
+def _take_refresh_token():
+    global _refresh_token
+    with _refresh_lock:
+        token, _refresh_token = _refresh_token, None
+    return token
 
 
 def current_session(now=None):
@@ -663,6 +692,28 @@ def stop_loopback():
     _release_http_servers(REDIRECT_PORT)
 
 
+def post_quiet_logout(issuer_url, refresh_token, timeout=QUIET_LOGOUT_TIMEOUT_S):
+    """End the Keycloak session of refresh_token. Keycloak answers 204; raises AuthError otherwise."""
+    request = urllib.request.Request(
+        _endpoint(issuer_url, "logout"),
+        data=urlencode(quiet_logout_form(refresh_token)).encode("ascii"),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            if response.status not in (200, 204):
+                raise AuthError("Keycloak answered the logout with HTTP %s" % response.status)
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode("utf-8", "replace")[:200]
+        raise AuthError("Keycloak refused the logout (HTTP %s): %s" % (err.code, detail)) from err
+    except urllib.error.URLError as err:
+        raise AuthError("Keycloak could not be reached for the logout: %s" % err.reason) from err
+    except (TimeoutError, OSError) as err:
+        raise AuthError("Keycloak did not answer the logout within %s s: %s" % (timeout, err)) from err
+
+
 def exchange_authorization_code(issuer_url, code, verifier):
     data = urlencode(token_form(code, verifier)).encode("ascii")
     request = urllib.request.Request(
@@ -756,6 +807,7 @@ def acquire_session(registration=False, id_token=None):
     session = session_from_token_response(body)
     session["authcfg_id"] = authcfg_id
     save_session(session)
+    _remember_refresh_token(body)
     _logger.info("Portal sign-in succeeded for %s", session["sub"])
     return session
 
@@ -789,7 +841,7 @@ def log_token(session):
     message = token_log_message(session)
     try:
         from qgis.core import Qgis, QgsMessageLog
-        QgsMessageLog.logMessage(message, LOG_TAG, Qgis.Info)
+        QgsMessageLog.logMessage(message, LOG_TAG, Qgis.MessageLevel.Info)
     except Exception:
         _logger.info("%s", message)
 
@@ -808,6 +860,39 @@ def create_account():
     id_token = _text((load_session() or {}).get("id_token"))
     clear_session()
     return acquire_session(True, id_token=id_token)
+
+
+def sign_out_quietly(post=post_quiet_logout):
+    """Sign out without a browser, for plugin unload and QGIS quit. Never raises; returns what happened.
+
+    The stored tokens are always dropped. With the refresh token of this QGIS
+    session, Keycloak ends the session on the server too; that also signs the
+    system browser out of the portal (it shares the same Keycloak session).
+    The access token itself stays valid until it expires for a server that
+    checks it only by signature.
+    """
+    try:
+        session = load_session()
+    except Exception as err:  # settings unavailable while QGIS shuts down
+        session = None
+        _logger.warning("The stored session could not be read: %r", err)
+    refresh_token = _take_refresh_token()
+    try:
+        if session:
+            clear_session()
+    except Exception as err:
+        _logger.warning("The stored session could not be cleared: %r", err)
+        return "The stored session could not be cleared: %s" % err
+    if not refresh_token:
+        if not session or not session.get("access_token"):
+            return "Not signed in."
+        return ("Signed out of QGIS. The portal session was not ended on the server: this QGIS session holds no "
+                "refresh token (signed in before QGIS restarted); it ends after its idle time.")
+    try:
+        post(issuer(), refresh_token)
+    except Exception as err:
+        return "Signed out of QGIS. The portal session could not be ended on the server: %s" % err
+    return "Signed out of QGIS and of the portal session."
 
 
 def sign_out():

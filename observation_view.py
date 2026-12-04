@@ -57,6 +57,12 @@ def parse_result(value):
     return value
 
 
+def image_url(result):
+    """The gateway link of an image result, or None (without decoding inline bytes)."""
+    url = result.get("url") if isinstance(result, dict) else None
+    return url if isinstance(url, str) and url else None
+
+
 def image_reference(result):
     """{"url": gateway link or None, "data": inline bytes or None} of an image result."""
     result = result if isinstance(result, dict) else {}

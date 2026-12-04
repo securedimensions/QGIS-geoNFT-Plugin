@@ -237,17 +237,25 @@ def ledger_deployment(ledger_base, token, deployment_id, fetch=cs_api.http_get_j
     return body
 
 
-def deployment_lineage(base, token, deployment_id, fetch=cs_api.http_get_json):
-    """{items, seal}: all lineage items in seq order (Connected Systems pages with rel=next) and the gateway's seal or None."""
+def deployment_lineage(base, token, deployment_id, fetch=cs_api.http_get_json, progress=None):
+    """{items, seal}: all lineage items in seq order (Connected Systems pages with rel=next) and the gateway's seal or None.
+
+    progress(items so far, pages so far, numberMatched or None) is called after each page.
+    """
     url = "%s/deployments/%s/lineage?limit=%d" % (cs_api.normalize_base(base), quote(str(deployment_id), safe=""), LINEAGE_LIMIT)
     items = []
     seal = None
-    for body in cs_api._pages(url, token, LINEAGE_TIMEOUT_S, fetch, LINEAGE_MAX_PAGES):
+    matched = None
+    for pages, body in enumerate(cs_api._pages(url, token, LINEAGE_TIMEOUT_S, fetch, LINEAGE_MAX_PAGES), 1):
         page = body.get("items")
         if not isinstance(page, list):
             raise cs_api.CsApiError("Connected Systems did not answer with lineage items.", None, json.dumps(body)[:2000])
         items.extend(item for item in page if isinstance(item, dict))
         seal = body.get("seal") if isinstance(body.get("seal"), dict) else None
+        if matched is None and isinstance(body.get("numberMatched"), int):
+            matched = body["numberMatched"]
+        if progress is not None:
+            progress(len(items), pages, matched)
     return {"items": items, "seal": seal}
 
 
@@ -299,11 +307,12 @@ def http_get_bytes(url, timeout=IMAGE_TIMEOUT_S, max_bytes=IMAGE_MAX_BYTES):
     return data
 
 
-def read_images(members, fetch_bytes=http_get_bytes, workers=IMAGE_WORKERS):
+def read_images(members, fetch_bytes=http_get_bytes, workers=IMAGE_WORKERS, progress=None):
     """{observation id: {"data": bytes} or {"error": text}} for every picture among the observations.
 
     Pictures on IPFS are downloaded from result.url; a server without IPFS keeps
-    the bytes inline as base64 in result.body.
+    the bytes inline as base64 in result.body. progress(done, total, outcome) is
+    called for each picture once it is read or has failed, on the calling thread.
     """
     wanted = {}
     out = {}
@@ -325,10 +334,21 @@ def read_images(members, fetch_bytes=http_get_bytes, workers=IMAGE_WORKERS):
         except cs_api.CsApiError as err:
             return {"error": str(err)}
 
+    total = len(out) + len(wanted)
+    done = 0
+    if progress is not None:
+        for outcome in list(out.values()):
+            done += 1
+            progress(done, total, outcome)
     if wanted:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(workers, len(wanted)))) as pool:
-            for obs_id, outcome in zip(wanted, pool.map(one, wanted.values())):
-                out[obs_id] = outcome
+            futures = {pool.submit(one, url): obs_id for obs_id, url in wanted.items()}
+            for future in concurrent.futures.as_completed(futures):
+                outcome = future.result()
+                out[futures[future]] = outcome
+                done += 1
+                if progress is not None:
+                    progress(done, total, outcome)
     return out
 
 
@@ -363,7 +383,7 @@ def bundled_trust(directory=TRUST_DIR):
 
 def verify_deployment(deployment_id, ledger_doc, lineage, cs_manifest=None, cs_manifest_note=None, observations=None,
                       trust=None, cs_observations=None, cs_observations_note=None, images=None,
-                      indy=None, indy_note=None):
+                      indy=None, indy_note=None, progress=None):
     """Run L0 to L5.
 
     lineage is {items, seal} as deployment_lineage returns it (a bare list of
@@ -374,6 +394,10 @@ def verify_deployment(deployment_id, ledger_doc, lineage, cs_manifest=None, cs_m
     when they were not read (cs_observations_note says why); images is
     read_images() over them. indy is indy_identity.read_drone_identity() for the
     manifest's droneDid, None when it was not read (indy_note says why).
+
+    progress(level) is called when a level starts, progress(level, checks=[...])
+    when it ends with its checks, and progress(3, done=i, total=n) while the
+    drone proofs are checked.
 
     Returns {deploymentId, verdict, checks, facts, observations}. A check is
     {level, key, title, status, detail, required}. verdict is failed when a check
@@ -390,12 +414,21 @@ def verify_deployment(deployment_id, ledger_doc, lineage, cs_manifest=None, cs_m
     def add(level, key, title, status, detail="", required=True):
         checks.append({"level": level, "key": key, "title": title, "status": status, "detail": detail, "required": required})
 
+    def begin(level):
+        if progress is not None:
+            progress(level)
+
+    def end(level):
+        if progress is not None:
+            progress(level, checks=[c for c in checks if c["level"] == level])
+
     record = ledger_doc.get("record") or {}
     tx = ledger_doc.get("transaction")
     manifest = record.get("manifest")
     manifest = manifest if isinstance(manifest, dict) else None
 
     # L0 — the record on the ledger
+    begin(0)
     owned = record.get("tokenId") == deployment_id and manifest is not None and manifest.get("deploymentId") == deployment_id
     add(0, "ledger.token", "The NFT belongs to this deployment", PASS if owned else FAIL,
         "tokenId %s, manifest.deploymentId %s" % (record.get("tokenId"), (manifest or {}).get("deploymentId")))
@@ -417,7 +450,10 @@ def verify_deployment(deployment_id, ledger_doc, lineage, cs_manifest=None, cs_m
         for check in _check_endorsements(record, tx, trust, endorsers):
             add(0, *check)
 
+    end(0)
+
     # L1 — the manifest hashes to the deployment hash
+    begin(1)
     computed = None
     if manifest is None:
         add(1, "manifest.hash", "The manifest hashes to the deployment hash", FAIL, "the record has no manifest")
@@ -438,25 +474,36 @@ def verify_deployment(deployment_id, ledger_doc, lineage, cs_manifest=None, cs_m
         add(1, "manifest.cs", "Connected Systems serves the same manifest", PASS if same else FAIL,
             "" if same else "the manifest from Connected Systems differs from the one on the ledger", required=False)
 
+    end(1)
+
     # L2 — the server chain over the lineage
+    begin(2)
     chain = _check_chain(deployment_id, manifest, lineage_items)
     for check in chain["checks"]:
         add(2, *check)
+    end(2)
 
     # L3 — the drone chain
-    drone = _check_drone(deployment_id, manifest, lineage_items, seal)
+    begin(3)
+    tick = None if progress is None else (lambda done, total: progress(3, done=done, total=total))
+    drone = _check_drone(deployment_id, manifest, lineage_items, seal, tick)
     for check in drone["checks"]:
         add(3, *check)
+    end(3)
 
     # L4 — the content
+    begin(4)
     content = _check_content(deployment_id, lineage_items, drone["digests"], cs_observations, cs_observations_note, images)
     for check in content["checks"]:
         add(4, *check)
+    end(4)
 
     # L5 — the drone identity on Indy
+    begin(5)
     identity = indy_identity.check_drone_identity(manifest, indy, indy_note)
     for check in identity["checks"]:
         add(5, *check)
+    end(5)
 
     flagged = {}
     for obs_id, status in list(drone["flags"].items()) + list(content["flags"].items()):
@@ -698,8 +745,11 @@ def _observation_status(observations, items, flagged=None):
 
 # ── L3: drone chain ──────────────────────────────────────────────────────────
 
-def _check_drone(deployment_id, manifest, items, seal):
-    """Checks for L3, plus {flags: {id: status}, digests: {id: (claim, hex)}, segments, signed}."""
+def _check_drone(deployment_id, manifest, items, seal, tick=None):
+    """Checks for L3, plus {flags: {id: status}, digests: {id: (claim, hex)}, segments, signed}.
+
+    tick(done, total) is called as the proofs are checked (each ES256 check takes a while in pure Python).
+    """
     checks = []
     flags = {}
     digests = {}
@@ -722,7 +772,9 @@ def _check_drone(deployment_id, manifest, items, seal):
 
     bad_sig, bad_key, wrong_dep, bad_link, unsigned, unchained = [], [], [], [], [], []
     rows = []
-    for item in items:
+    for done, item in enumerate(items, 1):
+        if tick is not None and (done == 1 or done % 10 == 0 or done == len(items)):
+            tick(done, len(items))
         obs_id = _int_id(item.get("id"))
         if not item.get("proof"):
             unsigned.append(item.get("seq"))

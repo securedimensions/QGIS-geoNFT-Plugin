@@ -14,7 +14,7 @@ import html
 import os
 import re
 
-LEGAL_VERSION = "2026-11-19"
+LEGAL_VERSION = "2026-12-03"
 DOCS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs")
 
 PRIVACY = "privacy.html"

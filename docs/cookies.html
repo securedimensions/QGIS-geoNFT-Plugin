@@ -27,7 +27,7 @@ advertising and are not shared with third parties.</p>
 <tr><td><code>KEYCLOAK_IDENTITY</code>, <code>KEYCLOAK_SESSION</code></td>
 <td>Keep you signed in at the identity provider, so that QGIS and the portal can sign you in without asking
 again, and so that sign-out can end the session.</td>
-<td>Until you sign out or the session expires</td></tr>
+<td>Until you sign out, quit QGIS or unload the plugin, or the session expires</td></tr>
 <tr><td><code>KEYCLOAK_LOCALE</code></td>
 <td>Remembers the language you chose on the sign-in page, only if you choose one.</td>
 <td>Until the browser closes</td></tr>
@@ -42,13 +42,15 @@ the QGIS network functions. The geoNFT services do not set cookies on these requ
 a cookie, QGIS handles it in its own network layer; the plugin does not read or use it.</p>
 
 <h2>4. Similar storage on your computer</h2>
-<p>To keep you signed in, the plugin stores your session tokens in the QGIS settings. This is strictly necessary
-for the service you request. Section 3 of the <a href="privacy.html">privacy statement</a> lists what is stored and
+<p>To keep you signed in, the plugin stores your session tokens in the QGIS settings until you sign out, quit
+QGIS or unload the plugin. It keeps the refresh token of the session in memory only, to end the session when you
+quit QGIS. This is strictly necessary for the service you request. Section 3 of the <a href="privacy.html">privacy statement</a> lists what is stored and
 section 8 explains how to remove it.</p>
 
 <h2>5. Removing cookies</h2>
 <p>Press <b>Sign out</b> in the geoNFT panel to end the identity provider session; this also removes the session
-cookies. You can delete cookies at any time in your browser settings. Blocking the cookies in section 2 prevents
+cookies. Quitting QGIS or unloading the plugin ends the session too, without opening the browser; the cookies then
+stay in your browser until it closes but no longer sign you in. You can delete cookies at any time in your browser settings. Blocking the cookies in section 2 prevents
 sign-in.</p>
 
 <h2>6. Contact</h2>

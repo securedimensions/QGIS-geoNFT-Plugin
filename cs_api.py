@@ -190,20 +190,21 @@ def list_deployments(portal, token, fetch=http_get_json):
     return deployments
 
 
-def deployment_observations(base, token, deployment_id, fetch=http_get_json):
+def deployment_observations(base, token, deployment_id, fetch=http_get_json, progress=None):
     """All pages of the deployment's observations as one FeatureCollection.
 
     Follows rel=next until Connected Systems stops sending it. An observation
     seen on an earlier page is skipped: during a live flight new observations
     push older ones onto the next page. numberMatched is the server's count
     from the first page (None if it sent none), so a caller can tell when
-    fewer were loaded.
+    fewer were loaded. progress(observations so far, pages so far, numberMatched
+    or None) is called after each page.
     """
     url = "%s/deployments/%s/observations?limit=%s" % (normalize_base(base), quote(str(deployment_id), safe=""), str(LIMIT))
     features = []
     seen_ids = set()
     number_matched = None
-    for body in _pages(url, token, OBSERVATIONS_TIMEOUT_S, fetch, OBSERVATION_MAX_PAGES):
+    for pages, body in enumerate(_pages(url, token, OBSERVATIONS_TIMEOUT_S, fetch, OBSERVATION_MAX_PAGES), 1):
         if number_matched is None and isinstance(body.get("numberMatched"), int):
             number_matched = body["numberMatched"]
         if isinstance(body.get("features"), list):
@@ -223,6 +224,8 @@ def deployment_observations(base, token, deployment_id, fetch=http_get_json):
                     continue
                 seen_ids.add(member_id)
             features.append(feature_from_observation(member))
+        if progress is not None:
+            progress(len(features), pages, number_matched)
     return {"type": "FeatureCollection", "features": features, "numberMatched": number_matched}
 
 
@@ -252,8 +255,10 @@ def _with_kind(properties):
     """Add kind (image or telemetry) and image_url, present on every feature so QGIS makes the columns."""
     kind = observation_view.kind_of(properties)
     properties["kind"] = kind
+    # Only the link: the picture itself is read when its dot is clicked (or by Verify against ledger),
+    # and inline base64 bytes are not decoded here.
     properties["image_url"] = (
-        observation_view.image_reference(observation_view.parse_result(properties.get("result")))["url"]
+        observation_view.image_url(observation_view.parse_result(properties.get("result")))
         if kind == observation_view.IMAGE else None
     )
     return properties
