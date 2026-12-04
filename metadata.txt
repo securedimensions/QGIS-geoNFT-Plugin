@@ -7,10 +7,12 @@ about=Experimental. Requires a geoNFT portal account and a license for the deplo
   The plugin signs QGIS in to the geoNFT portal in your system browser (OAuth2 with PKCE; it listens on http://localhost:7070/cs-review only while signing in). It lists the deployments you hold a license for (Plugins > geoNFT plugin > Deployments, or the geoNFT panel) and draws the observations of the selected deployment on an OpenStreetMap base map. Click a dot to see its telemetry or picture.
   Verify against ledger reads the deployment NFT from the geoNFT ledger API (https://ledger.geonft.eu, setting geonft/ledger_url) and recomputes the manifest hash and the server chain from the Connected Systems lineage. It checks the endorsement signatures of the mint transaction against the CA certificates shipped in trust/, the drone's ES256 DPoP proofs, drone chain and seal against the drone key fixed in the manifest, and the picture bytes from IPFS against the anchor and the drone's signature. It reads the drone's did:indy from the Indy resolver (https://resolver.geonft.eu, setting geonft/indy_resolver_url) and checks that the cnf ATTRIB on its NYM names the DPoP key fixed in the manifest.
   Online services: the plugin contacts portal.geonft.eu, cs.geonft.eu, ledger.geonft.eu, resolver.geonft.eu, the IPFS gateways named in the observations and tile.openstreetmap.org, and only after you accept the terms of use. It contains no analytics or tracking. The privacy statement, terms of use and cookie statement are in Plugins > geoNFT plugin and in the docs folder of the plugin.
-version=0.8
+version=0.8.1
 author=Secure Dimensions GmbH
 email=support@secure-dimensions.de
-changelog=0.8
+changelog=0.8.1
+  - fix security issues reported by QGIS plugin checker in auth_test.py
+  0.8
   - Progress reporting added when loading observations and processing "verify against ledger"
   0.7.3
   - Verify against ledger opens its window at once and shows each step as it happens: the NFT read from the ledger (which peer answered, block, endorsers), the lineage and observations page by page, the pictures downloaded, the Indy lookup and each check from L0 to L5, with a progress bar and the time each step took. The wallet prompt appears in the window while Connected Systems waits for it. Cancel, or closing the window, stops the run; the report opens in the same window when it is done.
