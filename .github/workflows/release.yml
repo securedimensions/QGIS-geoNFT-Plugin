@@ -33,14 +33,21 @@ jobs:
         run: |
           mkdir -p build/${{ steps.metadata.outputs.plugin_name }}
           
-          # Copy all plugin source files while ignoring git/github metadata
+          # Copy the plugin source files. Unit tests and their fixtures stay out of the zip, like qgis/build.py
+          # does: plugins.qgis.org scans every file with bandit and detect-secrets, and the fixtures hold
+          # signatures, hashes and keys that it reports as secrets.
           rsync -av --progress . build/${{ steps.metadata.outputs.plugin_name }} \
             --exclude '.git*' \
             --exclude '.github' \
             --exclude 'build' \
             --exclude '.vscode' \
+            --exclude '.idea' \
             --exclude '__pycache__' \
-            --exclude '*.pyc'
+            --exclude '*.pyc' \
+            --exclude 'test_*.py' \
+            --exclude 'test_fixtures' \
+            --exclude '.flake8' \
+            --exclude '.DS_Store'
             
           cd build
           zip -r ../${{ steps.metadata.outputs.plugin_name }}.v${{ steps.metadata.outputs.version }}.zip ${{ steps.metadata.outputs.plugin_name }}
@@ -50,4 +57,4 @@ jobs:
         with:
           files: |
             *.zip
-            token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.GITHUB_TOKEN }}
